@@ -4,10 +4,10 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 // Shared logic (same formulas used in Telegram bot)
 
 const TAXI_SERVICES = [
-  { id: 'yandex', name: 'Яндекс Go', color: '#ffcc00', textColor: '#000', icon: '🟡', baseFare: 99, perKm: 12, perMin: 8, surgeMultiplier: 1.0, minFare: 199 },
-  { id: 'uber', name: 'Uber', color: '#000000', textColor: '#fff', icon: '⚫', baseFare: 89, perKm: 14, perMin: 7, surgeMultiplier: 1.0, minFare: 179 },
-  { id: 'citymobil', name: 'Ситимобил', color: '#36b37e', textColor: '#fff', icon: '🟢', baseFare: 79, perKm: 10, perMin: 6, surgeMultiplier: 1.0, minFare: 149 },
-  { id: 'bolt', name: 'Bolt', color: '#34d186', textColor: '#000', icon: '⚡', baseFare: 69, perKm: 11, perMin: 7, surgeMultiplier: 1.0, minFare: 159 },
+  { id: 'yandex',    name: 'Яндекс Go',  color: '#ffcc00', textColor: '#000', icon: '🟡', baseFare: 99,  perKm: 15, perMin: 9, surgeMultiplier: 1.0, minFare: 199 },
+  { id: 'citymobil', name: 'Ситимобил',  color: '#36b37e', textColor: '#fff', icon: '🟢', baseFare: 89,  perKm: 12, perMin: 7, surgeMultiplier: 1.0, minFare: 169 },
+  { id: 'gett',      name: 'Gett',       color: '#ff6600', textColor: '#fff', icon: '🟠', baseFare: 109, perKm: 14, perMin: 8, surgeMultiplier: 1.0, minFare: 219 },
+  { id: 'maxim',     name: 'Максим',     color: '#2196f3', textColor: '#fff', icon: '🔵', baseFare: 59,  perKm: 10, perMin: 6, surgeMultiplier: 1.0, minFare: 129 },
 ];
 
 const TARIFFS = [
@@ -17,6 +17,7 @@ const TARIFFS = [
   { id: 'premium', name: 'Премиум', multiplier: 3.0, icon: '🏎' },
 ];
 
+// Quick straight-line distance for UI previews (order cards)
 function haversineDistance(lat1, lon1, lat2, lon2) {
   const R = 6371;
   const dLat = (lat2 - lat1) * Math.PI / 180;
@@ -25,9 +26,18 @@ function haversineDistance(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function estimateDuration(distanceKm) {
-  const avgSpeedKmH = distanceKm < 5 ? 20 : distanceKm < 15 ? 30 : 40;
-  return Math.round((distanceKm / avgSpeedKmH) * 60);
+// OSRM routing — real road distance, duration, and route geometry
+async function getRoute(fromLat, fromLng, toLat, toLng) {
+  const url = `https://router.project-osrm.org/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson`;
+  const res = await fetch(url);
+  const data = await res.json();
+  if (data.code !== 'Ok' || !data.routes || data.routes.length === 0) return null;
+  const route = data.routes[0];
+  return {
+    distanceKm: Math.round(route.distance / 100) / 10,
+    durationMin: Math.round(route.duration / 60),
+    geometry: route.geometry, // GeoJSON LineString
+  };
 }
 
 function getSurge() {
@@ -105,10 +115,10 @@ function IconZap() {
 
 // ─── MAP COMPONENT ───────────────────────────────────────────────────────────
 
-function MapView({ pointA, pointB }) {
+function MapView({ pointA, pointB, routeGeometry }) {
   const mapRef = useRef(null);
   const mapInstanceRef = useRef(null);
-  const markersRef = useRef([]);
+  const layersRef = useRef([]);
 
   useEffect(() => {
     if (!mapRef.current || mapInstanceRef.current) return;
@@ -126,8 +136,8 @@ function MapView({ pointA, pointB }) {
     const map = mapInstanceRef.current;
     if (!L || !map) return;
 
-    markersRef.current.forEach(m => map.removeLayer(m));
-    markersRef.current = [];
+    layersRef.current.forEach(m => map.removeLayer(m));
+    layersRef.current = [];
 
     const createIcon = (color, label) => L.divIcon({
       className: '',
@@ -139,24 +149,33 @@ function MapView({ pointA, pointB }) {
     if (pointA) {
       const m = L.marker([pointA.lat, pointA.lng], { icon: createIcon('#e94560', 'A') }).addTo(map);
       m.bindPopup(`<b>Точка А</b><br/>${pointA.name || ''}`);
-      markersRef.current.push(m);
+      layersRef.current.push(m);
     }
     if (pointB) {
       const m = L.marker([pointB.lat, pointB.lng], { icon: createIcon('#00c853', 'B') }).addTo(map);
       m.bindPopup(`<b>Точка Б</b><br/>${pointB.name || ''}`);
-      markersRef.current.push(m);
+      layersRef.current.push(m);
     }
 
-    if (pointA && pointB) {
-      const line = L.polyline([[pointA.lat, pointA.lng], [pointB.lat, pointB.lng]], {
-        color: '#e94560', weight: 3, dashArray: '8, 8', opacity: 0.8
+    if (pointA && pointB && routeGeometry) {
+      // Draw real road route from OSRM GeoJSON
+      const coords = routeGeometry.coordinates.map(([lng, lat]) => [lat, lng]);
+      const line = L.polyline(coords, {
+        color: '#e94560', weight: 4, opacity: 0.9
       }).addTo(map);
-      markersRef.current.push(line);
+      layersRef.current.push(line);
+      map.fitBounds(line.getBounds(), { padding: [50, 50] });
+    } else if (pointA && pointB) {
+      // Fallback: dashed straight line while route loads
+      const line = L.polyline([[pointA.lat, pointA.lng], [pointB.lat, pointB.lng]], {
+        color: '#e94560', weight: 3, dashArray: '8, 8', opacity: 0.6
+      }).addTo(map);
+      layersRef.current.push(line);
       map.fitBounds(line.getBounds(), { padding: [50, 50] });
     } else if (pointA) {
       map.setView([pointA.lat, pointA.lng], 14);
     }
-  }, [pointA, pointB]);
+  }, [pointA, pointB, routeGeometry]);
 
   return <div ref={mapRef} className="w-full h-full min-h-[300px]" />;
 }
@@ -316,6 +335,7 @@ export default function App() {
   const [fares, setFares] = useState([]);
   const [distance, setDistance] = useState(null);
   const [duration, setDuration] = useState(null);
+  const [routeGeometry, setRouteGeometry] = useState(null);
   const [selectedTariff, setSelectedTariff] = useState(TARIFFS[0]);
   const [loading, setLoading] = useState(false);
   const [activeOrder, setActiveOrder] = useState(null);
@@ -324,21 +344,23 @@ export default function App() {
   const [tab, setTab] = useState('manual'); // 'manual' | 'orders'
   const [mobilePanel, setMobilePanel] = useState('input'); // 'input' | 'results'
 
-  // Calculate fares when both points and tariff are set
-  const calculate = useCallback(() => {
+  // Calculate fares using OSRM routing
+  const calculate = useCallback(async () => {
     if (!pointA || !pointB) return;
     setLoading(true);
-    setTimeout(() => {
-      const dist = haversineDistance(pointA.lat, pointA.lng, pointB.lat, pointB.lng);
-      // Add ~30% for road vs straight-line
-      const roadDist = Math.round(dist * 1.3 * 10) / 10;
-      const dur = estimateDuration(roadDist);
-      setDistance(roadDist);
-      setDuration(dur);
-      setFares(calculateFares(roadDist, dur, selectedTariff));
-      setLoading(false);
-      setMobilePanel('results');
-    }, 800);
+    try {
+      const route = await getRoute(pointA.lat, pointA.lng, pointB.lat, pointB.lng);
+      if (route) {
+        setDistance(route.distanceKm);
+        setDuration(route.durationMin);
+        setRouteGeometry(route.geometry);
+        setFares(calculateFares(route.distanceKm, route.durationMin, selectedTariff));
+      }
+    } catch (err) {
+      console.error('OSRM routing error:', err);
+    }
+    setLoading(false);
+    setMobilePanel('results');
   }, [pointA, pointB, selectedTariff]);
 
   useEffect(() => {
@@ -368,7 +390,7 @@ export default function App() {
   };
 
   const reset = () => {
-    setPointA(null); setPointB(null); setFares([]); setDistance(null); setDuration(null); setActiveOrder(null); setMobilePanel('input');
+    setPointA(null); setPointB(null); setFares([]); setDistance(null); setDuration(null); setRouteGeometry(null); setActiveOrder(null); setMobilePanel('input');
   };
 
   return (
@@ -480,14 +502,14 @@ export default function App() {
           {/* CENTER: Map */}
           <div className="lg:col-span-5 space-y-4">
             <div className="bg-surface rounded-xl border border-border overflow-hidden h-[350px] lg:h-[500px]">
-              <MapView pointA={pointA} pointB={pointB} />
+              <MapView pointA={pointA} pointB={pointB} routeGeometry={routeGeometry} />
             </div>
 
             {/* Route info bar */}
             {distance && (
               <div className="bg-surface rounded-xl border border-border p-4 flex items-center justify-around animate-fade-up">
                 <div className="text-center">
-                  <div className="flex items-center gap-1 text-text-secondary text-xs mb-1"><IconRoute /> Расстояние</div>
+                  <div className="flex items-center gap-1 text-text-secondary text-xs mb-1"><IconRoute /> По дорогам</div>
                   <div className="text-xl font-bold text-text-primary">{distance} <span className="text-sm font-normal text-text-secondary">км</span></div>
                 </div>
                 <div className="w-px h-10 bg-border" />

@@ -1,5 +1,8 @@
 require('dotenv').config();
 const TelegramBot = require('node-telegram-bot-api');
+const StaticMaps = require('staticmaps');
+const fs = require('fs');
+const os = require('os');
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 if (!TOKEN) {
@@ -9,36 +12,40 @@ if (!TOKEN) {
 
 const bot = new TelegramBot(TOKEN, { polling: true });
 
-// ─── FARE CALCULATION (same logic as frontend) ──────────────────────────────
+// ─── TAXI SERVICES (актуальные для РФ, 2024-2025) ────────────────────────────
 
 const TAXI_SERVICES = [
-  { id: 'yandex', name: 'Яндекс Go', emoji: '🟡', baseFare: 99, perKm: 12, perMin: 8, minFare: 199 },
-  { id: 'uber', name: 'Uber', emoji: '⚫', baseFare: 89, perKm: 14, perMin: 7, minFare: 179 },
-  { id: 'citymobil', name: 'Ситимобил', emoji: '🟢', baseFare: 79, perKm: 10, perMin: 6, minFare: 149 },
-  { id: 'bolt', name: 'Bolt', emoji: '⚡', baseFare: 69, perKm: 11, perMin: 7, minFare: 159 },
+  { id: 'yandex',    name: 'Яндекс Go',  emoji: '🟡', baseFare: 99,  perKm: 15, perMin: 9, minFare: 199 },
+  { id: 'citymobil', name: 'Ситимобил',  emoji: '🟢', baseFare: 89,  perKm: 12, perMin: 7, minFare: 169 },
+  { id: 'gett',      name: 'Gett',       emoji: '🟠', baseFare: 109, perKm: 14, perMin: 8, minFare: 219 },
+  { id: 'maxim',     name: 'Максим',     emoji: '🔵', baseFare: 59,  perKm: 10, perMin: 6, minFare: 129 },
 ];
 
 const TARIFFS = [
-  { id: 'economy', name: 'Эконом', multiplier: 1.0 },
-  { id: 'comfort', name: 'Комфорт', multiplier: 1.4 },
-  { id: 'business', name: 'Бизнес', multiplier: 2.2 },
-  { id: 'premium', name: 'Премиум', multiplier: 3.0 },
+  { id: 'economy',  name: 'Эконом',  multiplier: 1.0 },
+  { id: 'comfort',  name: 'Комфорт', multiplier: 1.4 },
+  { id: 'business', name: 'Бизнес',  multiplier: 2.2 },
+  { id: 'premium',  name: 'Премиум', multiplier: 3.0 },
 ];
 
-function haversineDistance(lat1, lon1, lat2, lon2) {
-  const R = 6371;
-  const dLat = (lat2 - lat1) * Math.PI / 180;
-  const dLon = (lon2 - lon1) * Math.PI / 180;
-  const a = Math.sin(dLat / 2) ** 2 +
-    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-    Math.sin(dLon / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+// ─── OSRM ROUTING ────────────────────────────────────────────────────────────
+
+async function getRoute(fromLat, fromLng, toLat, toLng) {
+  const url = `https://router.project-osrm.org/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson`;
+  const res = await fetch(url);
+  const data = await res.json();
+  if (data.code !== 'Ok' || !data.routes || data.routes.length === 0) {
+    return null;
+  }
+  const route = data.routes[0];
+  return {
+    distanceKm: Math.round(route.distance / 100) / 10,   // metres → km, 1 decimal
+    durationMin: Math.round(route.duration / 60),          // seconds → minutes
+    geometry: route.geometry,                               // GeoJSON LineString
+  };
 }
 
-function estimateDuration(distanceKm) {
-  const avgSpeed = distanceKm < 5 ? 20 : distanceKm < 15 ? 30 : 40;
-  return Math.round((distanceKm / avgSpeed) * 60);
-}
+// ─── FARE CALCULATION ────────────────────────────────────────────────────────
 
 function getSurge() {
   const hour = new Date().getHours();
@@ -55,6 +62,56 @@ function calculateFares(distanceKm, durationMin, tariff) {
     return { ...s, fare, surge };
   }).sort((a, b) => a.fare - b.fare);
 }
+
+// ─── STATIC MAP GENERATION ──────────────────────────────────────────────────
+
+async function generateRouteMap(from, to, geometry) {
+  const map = new StaticMaps({
+    width: 800,
+    height: 500,
+    paddingX: 60,
+    paddingY: 60,
+    tileUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  });
+
+  // Draw route line
+  if (geometry && geometry.coordinates && geometry.coordinates.length > 0) {
+    const coords = geometry.coordinates.map(([lng, lat]) => [lng, lat]);
+    map.addLine({
+      coords,
+      color: '#e94560',
+      width: 4,
+    });
+  }
+
+  // Markers using built-in text markers
+  map.addText({
+    coord: [from.lng, from.lat],
+    text: 'A',
+    size: 18,
+    color: '#FFFFFF',
+    width: 1,
+    fill: '#e94560',
+    anchor: 'middle',
+  });
+
+  map.addText({
+    coord: [to.lng, to.lat],
+    text: 'B',
+    size: 18,
+    color: '#FFFFFF',
+    width: 1,
+    fill: '#00c853',
+    anchor: 'middle',
+  });
+
+  await map.render();
+  const tmpFile = `${os.tmpdir()}/taxi-route-${Date.now()}.png`;
+  await map.image.save(tmpFile);
+  return tmpFile;
+}
+
+// ─── GEOCODING (Nominatim) ──────────────────────────────────────────────────
 
 async function geocode(query) {
   const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1&countrycodes=ru&accept-language=ru`;
@@ -107,7 +164,8 @@ bot.onText(/\/help/, (msg) => {
     `3\\. Отправьте геолокацию как точку А или Б\n\n` +
     `*Тарифы:* /tariff\n` +
     `Эконом • Комфорт • Бизнес • Премиум\n\n` +
-    `⚡ Учитывается повышенный спрос по времени суток`,
+    `📏 Расстояние рассчитывается по реальным дорогам \\(OSRM\\)\n` +
+    `🗺 Карта маршрута отправляется вместе с ценами`,
     { parse_mode: 'MarkdownV2' }
   );
 });
@@ -233,18 +291,37 @@ async function processRoute(chatId, fromText, toText) {
   return calculateAndSend(chatId, state);
 }
 
-function calculateAndSend(chatId, state) {
-  const dist = haversineDistance(state.from.lat, state.from.lng, state.to.lat, state.to.lng);
-  const roadDist = Math.round(dist * 1.3 * 10) / 10;
-  const duration = estimateDuration(roadDist);
-  const fares = calculateFares(roadDist, duration, state.tariff);
+async function calculateAndSend(chatId, state) {
+  // Get real route from OSRM
+  const route = await getRoute(state.from.lat, state.from.lng, state.to.lat, state.to.lng);
+
+  if (!route) {
+    return bot.sendMessage(chatId, '❌ Не удалось построить маршрут. Попробуйте другие адреса.');
+  }
+
+  const { distanceKm, durationMin, geometry } = route;
+  const fares = calculateFares(distanceKm, durationMin, state.tariff);
   const surge = getSurge();
 
+  // Generate and send route map
+  try {
+    const mapFile = await generateRouteMap(state.from, state.to, geometry);
+    await bot.sendPhoto(chatId, mapFile, {
+      caption: `📍 ${state.from.name} → ${state.to.name}\n📏 ${distanceKm} км по дорогам  •  ⏱ ~${durationMin} мин`,
+    });
+    // Clean up temp file
+    fs.unlink(mapFile, () => {});
+  } catch (err) {
+    console.error('Map generation error:', err.message);
+    // Continue without map — still send fares
+  }
+
+  // Build fare message
   let msg = `🚕 *Расчёт стоимости поездки*\n\n`;
   msg += `📍 Откуда: ${state.from.name}\n`;
   msg += `🏁 Куда: ${state.to.name}\n`;
-  msg += `📏 Расстояние: ${roadDist} км\n`;
-  msg += `⏱ Время: ~${duration} мин\n`;
+  msg += `📏 Расстояние: ${distanceKm} км (по дорогам)\n`;
+  msg += `⏱ Время: ~${durationMin} мин\n`;
   msg += `🚗 Тариф: ${state.tariff.name}\n`;
   if (surge > 1) msg += `⚡ Повышенный спрос: x${surge}\n`;
   msg += `\n💰 *Цены:*\n`;
@@ -292,4 +369,5 @@ bot.on('callback_query', (query) => {
 });
 
 console.log('🚕 Taxi Fare Checker Bot запущен!');
+console.log('Маршруты — OSRM (реальные дороги)');
 console.log('Ожидание сообщений...');
