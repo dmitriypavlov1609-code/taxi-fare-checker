@@ -1,0 +1,87 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #1a1a2e;
+  --color-primary-light: #16213e;
+  --color-accent: #e94560;
+  --color-accent-light: #ff6b6b;
+  --color-success: #00c853;
+  --color-success-dark: #00a844;
+  --color-warning: #ffc107;
+  --color-yandex: #ffcc00;
+  --color-uber: #000000;
+  --color-citymobil: #36b37e;
+  --color-bolt: #34d186;
+  --color-card-dark: #0f3460;
+  --color-card-darker: #0a1128;
+  --color-surface: #1a1a2e;
+  --color-surface-light: #222244;
+  --color-text-primary: #e8e8e8;
+  --color-text-secondary: #a0a0b8;
+  --color-border: #2a2a4a;
+  --font-sans: 'Inter', system-ui, sans-serif;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  font-family: var(--font-sans);
+  background: #0a0a1a;
+  color: var(--color-text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes slideIn {
+  from { opacity: 0; transform: translateX(-20px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 rgba(233,69,96,0.4); }
+  70% { box-shadow: 0 0 0 12px rgba(233,69,96,0); }
+  100% { box-shadow: 0 0 0 0 rgba(233,69,96,0); }
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+@keyframes countUp {
+  from { opacity: 0; transform: scale(0.5); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.animate-fade-up { animation: fadeInUp 0.6s ease-out forwards; }
+.animate-fade-in { animation: fadeIn 0.5s ease-out forwards; }
+.animate-slide-in { animation: slideIn 0.5s ease-out forwards; }
+.animate-pulse-ring { animation: pulse-ring 2s infinite; }
+.animate-spin { animation: spin 1s linear infinite; }
+.animate-count-up { animation: countUp 0.4s ease-out forwards; }
+
+.skeleton {
+  background: linear-gradient(90deg, #1a1a2e 25%, #222244 50%, #1a1a2e 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+  border-radius: 8px;
+}
+
+/* Leaflet overrides */
+.leaflet-container { border-radius: 12px; z-index: 1; }
+.leaflet-control-attribution { display: none !important; }
+.leaflet-tile-pane { filter: saturate(0.3) brightness(0.7) contrast(1.1); }
+
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2a2a4a; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #e94560; }
